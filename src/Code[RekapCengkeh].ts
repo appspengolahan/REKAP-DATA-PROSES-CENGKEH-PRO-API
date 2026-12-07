@@ -257,6 +257,24 @@ export function saveGasConfig(cfg: GasConfig): void {
   }
 }
 
+const SUMMARY_ROW_LABEL_RE = /^(rekap(\s+data)?|rekapitulasi.*|total.*|jumlah.*|subtotal.*|rata-?rata.*|jenis\s+cengkeh|periode|header)$/i;
+const STRICT_ISO_DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+/**
+ * Validasi ketat baris proses harian riil:
+ * Menolak baris ringkasan/header sheet (seperti Baris 5: B="2026", E="REKAP DATA", G="994.822,8 Kg")
+ * yang sebelumnya lolos validasi tanggal longgar lalu jatuh ke fallback bulan "Mei".
+ */
+export function isValidProcessRow(r: any): r is RawRowCengkeh {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return false;
+  if (typeof r.tanggal !== 'string' || !STRICT_ISO_DATE_RE.test(r.tanggal.trim())) return false;
+  const jenis = String(r.jenis || '').trim();
+  if (!jenis || SUMMARY_ROW_LABEL_RE.test(jenis)) return false;
+  const gld = Number(r.gldKering);
+  if (!Number.isFinite(gld) || gld <= 0 || gld >= 100000) return false;
+  return true;
+}
+
 /**
  * Baca dataset lokal dari Cache LocalStorage (Tier 3) dengan fallback Snapshot (Tier 4)
  * Dilengkapi in-memory cache berbasis panjang string + Filter Validasi Integritas
@@ -270,11 +288,21 @@ export function loadCachedDataset(): RawRowCengkeh[] {
       }
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Validasi struktur setiap baris data
-        const validRows = parsed.filter(
-          (r) => r && typeof r === 'object' && !Array.isArray(r) && typeof r.tanggal === 'string' && Number(r.gldKering) > 0
-        );
+        // Validasi struktur setiap baris data & bersihkan otomatis baris ringkasan/korup dari cache lama
+        const validRows = parsed.filter((r) => isValidProcessRow(r));
         if (validRows.length >= 10) {
+          if (validRows.length !== parsed.length) {
+            // Self-healing cache agar baris anomali (misal REKAP DATA) tidak tersimpan lagi
+            try {
+              const cleanedSerialized = JSON.stringify(validRows);
+              localStorage.setItem(LOCAL_STORAGE_CACHE_KEY, cleanedSerialized);
+              cachedDatasetMem = validRows;
+              cachedDatasetRawLen = cleanedSerialized.length;
+              return validRows;
+            } catch {
+              // Abaikan error kuota storage, tetap kembalikan validRows yang bersih
+            }
+          }
           cachedDatasetMem = validRows;
           cachedDatasetRawLen = raw.length;
           return validRows;
@@ -292,9 +320,7 @@ export function loadCachedDataset(): RawRowCengkeh[] {
 export function saveCachedDataset(data: RawRowCengkeh[]): void {
   try {
     if (!Array.isArray(data) || data.length === 0) return;
-    const validRows = data.filter(
-      (r) => r && typeof r === 'object' && !Array.isArray(r) && typeof r.tanggal === 'string' && Number(r.gldKering) > 0
-    );
+    const validRows = data.filter((r) => isValidProcessRow(r));
     if (validRows.length === 0) return; // Lindungi cache lokal dari penimpaan data 0
     const serialized = JSON.stringify(validRows);
     localStorage.setItem(LOCAL_STORAGE_CACHE_KEY, serialized);
@@ -915,14 +941,18 @@ async function doFetchGvizSheet(spreadsheetId: string, sheetName: string): Promi
     return isNaN(n) ? null : n;
   }
 
-  // Scan baris data riil dari baris 5 (indeks 4) ke bawah
+  // Scan baris data riil (melewati area ringkasan/header sheet)
   for (let i = 4; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
 
     const cols = parseCsvLine(line);
-    const rawTgl = cols[1];
-    if (!rawTgl || !/Senin|Selasa|Rabu|Kamis|Jumat|Sabtu|Minggu|\d/i.test(rawTgl)) {
+    const rawTgl = String(cols[1] || '').trim();
+    const jenis = String(cols[4] || '').trim();
+    if (!rawTgl || /^\d{4}$/.test(rawTgl) || /^(tahun|periode|tanggal|rekap|total)/i.test(rawTgl)) {
+      continue;
+    }
+    if (!jenis || SUMMARY_ROW_LABEL_RE.test(jenis)) {
       continue;
     }
 
@@ -930,12 +960,20 @@ async function doFetchGvizSheet(spreadsheetId: string, sheetName: string): Promi
     const rjBasah = parseIndoNum(cols[7]);
     const rjKering = parseIndoNum(cols[10]);
 
-    if (!gldKering || gldKering <= 0 || !rjBasah || !rjKering) {
+    if (!gldKering || gldKering <= 0 || gldKering >= 100000 || !rjBasah || !rjKering) {
       continue;
     }
 
     const tahun = (cols[3] || '2026').trim();
-    const jenis = (cols[4] || 'Cengkeh').trim();
+    const cleanTgl = cleanDate(rawTgl, tahun);
+    if (!STRICT_ISO_DATE_RE.test(cleanTgl)) {
+      continue;
+    }
+    const dateParts = cleanTgl.split('-');
+    const thn = dateParts[0] || tahun;
+    const blnIdx = parseInt(dateParts[1], 10) - 1;
+    if (blnIdx < 0 || blnIdx >= 12) continue;
+    const bulan = MONTH_ORDER[blnIdx];
     const kaGld = parseIndoNum(cols[5]);
     const kaDry = parseIndoNum(cols[11]);
 
@@ -946,11 +984,6 @@ async function doFetchGvizSheet(spreadsheetId: string, sheetName: string): Promi
     const totalSusutKg = round1(gldKering - rjKering);
     const totalSusutPct = round2(((gldKering - rjKering) / gldKering) * 100);
 
-    const cleanTgl = cleanDate(rawTgl, tahun);
-    const dateParts = cleanTgl.split('-');
-    const thn = dateParts[0] || tahun;
-    const blnIdx = parseInt(dateParts[1], 10) - 1;
-    const bulan = (blnIdx >= 0 && blnIdx < 12) ? MONTH_ORDER[blnIdx] : (cols[2] || 'Mei');
     const formattedIndo = formatTanggalIndo(cleanTgl);
 
     const rawColQ = String(cols[16] || '').trim();
@@ -1092,11 +1125,30 @@ export function parse2DArrayToRows(values: any[][]): RawRowCengkeh[] {
     return isNaN(n) ? null : n;
   }
 
-  for (let i = 4; i < values.length; i++) {
+  // Deteksi otomatis posisi baris header tabel ("BULAN" / "JENIS CENGKEH") agar area ringkasan Baris 1–9
+  // (seperti Baris 5: B="2026", E="REKAP DATA", G="994.822,8 Kg") pasti dilewati.
+  let startIdx = 4;
+  for (let h = 0; h < Math.min(values.length, 15); h++) {
+    const rowCols = values[h];
+    if (!Array.isArray(rowCols)) continue;
+    const colC = String(rowCols[2] || '').trim().toUpperCase();
+    const colD = String(rowCols[3] || '').trim().toUpperCase();
+    const colE = String(rowCols[4] || '').trim().toUpperCase();
+    if ((colC === 'BULAN' && colD === 'TAHUN') || colE.includes('JENIS CENGKEH')) {
+      startIdx = h + 1;
+      break;
+    }
+  }
+
+  for (let i = startIdx; i < values.length; i++) {
     const cols = values[i];
     if (!Array.isArray(cols)) continue;
     const rawTgl = String(cols[1] || '').trim();
-    if (!rawTgl || !/Senin|Selasa|Rabu|Kamis|Jumat|Sabtu|Minggu|\d/i.test(rawTgl)) {
+    const jenis = String(cols[4] || '').trim();
+    if (!rawTgl || /^\d{4}$/.test(rawTgl) || /^(tahun|periode|tanggal|rekap|total)/i.test(rawTgl)) {
+      continue;
+    }
+    if (!jenis || SUMMARY_ROW_LABEL_RE.test(jenis)) {
       continue;
     }
 
@@ -1104,19 +1156,22 @@ export function parse2DArrayToRows(values: any[][]): RawRowCengkeh[] {
     const rjBasah = parseIndoNum(cols[7]);
     const rjKering = parseIndoNum(cols[10]);
 
-    if (!gldKering || gldKering <= 0 || !rjBasah || !rjKering) {
+    if (!gldKering || gldKering <= 0 || gldKering >= 100000 || !rjBasah || !rjKering) {
       continue;
     }
 
     const tahun = String(cols[3] || '2026').trim();
     const cleanTgl = cleanDate(rawTgl, tahun);
+    if (!STRICT_ISO_DATE_RE.test(cleanTgl)) {
+      continue;
+    }
     const dateParts = cleanTgl.split('-');
     const thn = dateParts[0] || tahun;
     const blnIdx = parseInt(dateParts[1], 10) - 1;
-    const bulan = (blnIdx >= 0 && blnIdx < 12) ? MONTH_ORDER[blnIdx] : String(cols[2] || 'Mei').trim();
+    if (blnIdx < 0 || blnIdx >= 12) continue;
+    const bulan = MONTH_ORDER[blnIdx];
     const formattedIndo = formatTanggalIndo(cleanTgl);
 
-    const jenis = String(cols[4] || 'Cengkeh').trim();
     const kaGld = parseIndoNum(cols[5]);
     const kaDry = parseIndoNum(cols[11]);
 
@@ -1234,16 +1289,7 @@ export async function fetchFromGasRest(execUrl: string): Promise<RawRowCengkeh[]
   }
 
   // Kasus 2: Payload adalah array objek RawRowCengkeh yang telah diformat
-  const validRows: RawRowCengkeh[] = candidateList.filter((item) => {
-    return (
-      item &&
-      typeof item === 'object' &&
-      !Array.isArray(item) &&
-      typeof item.tanggal === 'string' &&
-      item.tanggal.length >= 8 &&
-      Number(item.gldKering) > 0
-    );
-  });
+  const validRows: RawRowCengkeh[] = candidateList.filter((item) => isValidProcessRow(item));
 
   if (validRows.length > 0) return validRows;
   throw new Error('Respon GAS REST tidak berisi baris data cengkeh yang valid.');
