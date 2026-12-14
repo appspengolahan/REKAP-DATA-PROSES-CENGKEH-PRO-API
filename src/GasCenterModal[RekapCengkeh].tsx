@@ -385,16 +385,17 @@ function isSessionCheckedSelesaiGas_(sheet, rowNum) {
 }
 
 function getSourceDryerActiveMapGas_(ssDhp) {
-  var map = { "PARTAI 1": "OFF", "PARTAI 2": "OFF", "PARTAI 3": "OFF", "PARTAI 4": "OFF" };
+  var map = { "PARTAI 1": "OFF", "PARTAI 2": "OFF", "PARTAI 3": "OFF", "PARTAI 4": "OFF", "PARTAI 5": "OFF" };
   try {
     var srcSheet = ssDhp.getSheetByName("SOURCE HASIL DRYER");
     if (!srcSheet) return map;
-    var rows = srcSheet.getRange(1, 1, Math.min(srcSheet.getLastRow(), 40), 10).getDisplayValues();
+    var rows = srcSheet.getRange(1, 1, Math.min(srcSheet.getLastRow(), 45), 10).getDisplayValues();
     for (var i = 0; i < rows.length; i++) {
       var rowJoined = rows[i].join(" ");
       var statusCol = String(rows[i][8] || "").trim().toLowerCase();
       if (statusCol !== "proses" && !/\bproses\b/i.test(String(rows[i][8] || ""))) continue;
       if (/PARTAI\s*(IV|4)\b/i.test(rowJoined)) map["PARTAI 4"] = "Proses";
+      else if (/PARTAI\s*(V|5)\b/i.test(rowJoined)) map["PARTAI 5"] = "Proses";
       else if (/PARTAI\s*(III|3)\b/i.test(rowJoined)) map["PARTAI 3"] = "Proses";
       else if (/PARTAI\s*(II|2)\b/i.test(rowJoined)) map["PARTAI 2"] = "Proses";
       else if (/PARTAI\s*(I|1)\b/i.test(rowJoined)) map["PARTAI 1"] = "Proses";
@@ -405,7 +406,7 @@ function getSourceDryerActiveMapGas_(ssDhp) {
 
 /**
  * OTOMASI PENUH SERVER-SIDE 24/7 (UNATTENDED / TANPA KLIK TOMBOL)
- * Memindai PARTAI 1 s/d PARTAI 4 di Kertas Kerja DHP dan HANYA membukukan ke DATA PROSES CKH saat:
+ * Memindai PARTAI 1 s/d PARTAI 5 di Kertas Kerja DHP dan HANYA membukukan ke DATA PROSES CKH saat:
  * 1) Centang Operator Q188/Q253/Q318 = TRUE / SELESAI pada semua sesi aktif,
  * 2) Dropdown = Susut Akhir, 3) Massa lengkap (sisa Rj Basah <= 50 Kg), 4) Lolos Physics Guard.
  * (SOURCE HASIL DRYER tidak dijadikan pemblokir karena berbasis jadwal tanggal TODAY()).
@@ -414,7 +415,7 @@ function autoSyncAllPartaiToServer() {
   var logs = [];
   try {
     var ssDhp = SpreadsheetApp.openById("1ZEJjMQMBkE8k3NIeHA32P2SooIpvXIfnq_f-pruCelQ");
-    var partaiTabs = ["PARTAI 1", "PARTAI 2", "PARTAI 3", "PARTAI 4"];
+    var partaiTabs = ["PARTAI 1", "PARTAI 2", "PARTAI 3", "PARTAI 4", "PARTAI 5"];
     
     for (var p = 0; p < partaiTabs.length; p++) {
       var tabName = partaiTabs[p];
@@ -470,6 +471,8 @@ function autoSyncAllPartaiToServer() {
                   res.debuKg = Math.round(rawD * 10) / 10;
                 } else if (cR && /\d/.test(cR)) {
                   res.debuKg = Math.round(parseIndoNumGas_(cR) * 10) / 10;
+                } else if (/\d/.test(cQ)) {
+                  res.debuKg = Math.round(parseIndoNumGas_(cQ) * 10) / 10;
                 }
               }
             }

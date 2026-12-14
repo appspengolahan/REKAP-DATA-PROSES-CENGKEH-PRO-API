@@ -829,7 +829,7 @@ export const IntegrasiDhpViewRekapCengkeh: React.FC<IntegrasiDhpViewProps> = ({
 
       {activeSubTab === 'transaksi' ? (
         <>
-          {/* 2. Papan Status Multi-Partai (4 Kartu Batch Paralel) */}
+          {/* 2. Papan Status Multi-Partai (5 Kartu Batch Paralel) */}
           <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <div className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
@@ -841,7 +841,7 @@ export const IntegrasiDhpViewRekapCengkeh: React.FC<IntegrasiDhpViewProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {DHP_TABS.map((tab) => {
             const p = partaiList.find((item) => item.id === tab);
             const isSelected = selectedPartaiId === tab;
@@ -2475,7 +2475,7 @@ export const IntegrasiDhpViewRekapCengkeh: React.FC<IntegrasiDhpViewProps> = ({
               </div>
 
               <div className="p-3 bg-slate-800/50 rounded-xl border border-slate-700/60 text-slate-400 text-[11px] leading-relaxed space-y-1">
-                <div>• Lembar kerja membaca tab: <strong>PARTAI 1, PARTAI 2, PARTAI 3, PARTAI 4</strong>.</div>
+                <div>• Lembar kerja membaca tab: <strong>PARTAI 1, PARTAI 2, PARTAI 3, PARTAI 4, PARTAI 5</strong>.</div>
                 <div>• Perubahan ID tersimpan otomatis di browser ini tanpa mengubah kode inti.</div>
               </div>
             </div>

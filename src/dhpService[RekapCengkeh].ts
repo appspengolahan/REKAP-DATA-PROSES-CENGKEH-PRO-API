@@ -25,7 +25,7 @@ export const DEFAULT_DHP_SPREADSHEET_ID = '1ZEJjMQMBkE8k3NIeHA32P2SooIpvXIfnq_f-
 export const DEFAULT_MASTER_SPREADSHEET_ID = '1bYUgDYlb3PcVSWLlkqeh-Rh23tpXDL1bV-8F6Sur-9M';
 export const DEFAULT_MASTER_SHEET_NAME = 'DATA PROSES CKH';
 
-export const DHP_TABS = ['PARTAI 1', 'PARTAI 2', 'PARTAI 3', 'PARTAI 4'] as const;
+export const DHP_TABS = ['PARTAI 1', 'PARTAI 2', 'PARTAI 3', 'PARTAI 4', 'PARTAI 5'] as const;
 
 const LOCAL_STORAGE_DHP_ID_KEY = '_REKAP_CKH_DHP_SPREADSHEET_ID_V1';
 const LOCAL_STORAGE_DHP_LOGS_KEY = '_REKAP_CKH_DHP_SYNC_LOGS_V1';
@@ -497,6 +497,16 @@ export async function fetchDhpPartai(
   if (lines.length < 15) {
     throw new Error(`Format tab ${tabName} tidak memiliki cukup baris kertas kerja.`);
   }
+  // Pengaman Anti-Fallback GViz: jika tab PARTAI 2..5 belum ada/terhapus, Google GViz diam-diam mengembalikan tab pertama (PARTAI 1).
+  const reqPartaiNumMatch = tabName.match(/PARTAI\s*(\d+)/i);
+  if (reqPartaiNumMatch && reqPartaiNumMatch[1] !== '1') {
+    const reqNum = reqPartaiNumMatch[1];
+    const hasPartai1Signature = /Hasil Rajang Basah Partai\s+1\b/i.test(csvText);
+    const hasRequestedSignature = new RegExp(`Hasil Rajang Basah Partai\\s+${reqNum}\\b`, 'i').test(csvText);
+    if (hasPartai1Signature && !hasRequestedSignature) {
+      throw new Error(`Tab ${tabName} belum ditemukan di Spreadsheet (terdeteksi fallback GViz ke PARTAI 1).`);
+    }
+  }
   const parsedLines = lines.map((line) => parseCsvLine(line));
 
   let noLaporan = '';
@@ -912,6 +922,9 @@ export async function fetchDhpPartai(
           } else if (/^debu\s*:/i.test(cQ)) {
             if (cR && /\d/.test(cR)) {
               debuKg = round1(cleanIndoNumber(cR));
+            } else if (/\d/.test(cQ)) {
+              // Mendukung format menyatu pada satu sel (misal Q224 = "Debu : 2,4 Kg")
+              debuKg = round1(cleanIndoNumber(cQ));
             }
           }
         }
@@ -1514,7 +1527,8 @@ async function fetchSourceHasilDryerStatusSafe(
     'PARTAI 1': { status: 'OFF', sesiAktif: [] },
     'PARTAI 2': { status: 'OFF', sesiAktif: [] },
     'PARTAI 3': { status: 'OFF', sesiAktif: [] },
-    'PARTAI 4': { status: 'OFF', sesiAktif: [] }
+    'PARTAI 4': { status: 'OFF', sesiAktif: [] },
+    'PARTAI 5': { status: 'OFF', sesiAktif: [] }
   };
 
   try {
@@ -1523,28 +1537,33 @@ async function fetchSourceHasilDryerStatusSafe(
     const lines = csvText.split('\n');
 
     lines.forEach((l) => {
-      // Periksa baris sesi partai I s/d IV
+      // Periksa baris sesi partai I s/d V
       const isProses = l.includes('"Proses"') || l.includes(';Proses') || l.includes(',Proses');
 
-      if (l.includes('PARTAI I SESI')) {
+      if (l.includes('PARTAI V SESI')) {
         if (isProses) {
-          result['PARTAI 1'].status = 'Proses';
-          result['PARTAI 1'].sesiAktif.push(l.split(',')[1]?.replace(/"/g, '').trim() || 'Sesi I');
+          result['PARTAI 5'].status = 'Proses';
+          result['PARTAI 5'].sesiAktif.push(l.split(',')[1]?.replace(/"/g, '').trim() || 'Sesi V');
         }
-      } else if (l.includes('PARTAI II SESI')) {
+      } else if (l.includes('PARTAI IV SESI')) {
         if (isProses) {
-          result['PARTAI 2'].status = 'Proses';
-          result['PARTAI 2'].sesiAktif.push(l.split(',')[1]?.replace(/"/g, '').trim() || 'Sesi II');
+          result['PARTAI 4'].status = 'Proses';
+          result['PARTAI 4'].sesiAktif.push(l.split(',')[1]?.replace(/"/g, '').trim() || 'Sesi IV');
         }
       } else if (l.includes('PARTAI III SESI')) {
         if (isProses) {
           result['PARTAI 3'].status = 'Proses';
           result['PARTAI 3'].sesiAktif.push(l.split(',')[1]?.replace(/"/g, '').trim() || 'Sesi III');
         }
-      } else if (l.includes('PARTAI IV SESI')) {
+      } else if (l.includes('PARTAI II SESI')) {
         if (isProses) {
-          result['PARTAI 4'].status = 'Proses';
-          result['PARTAI 4'].sesiAktif.push(l.split(',')[1]?.replace(/"/g, '').trim() || 'Sesi IV');
+          result['PARTAI 2'].status = 'Proses';
+          result['PARTAI 2'].sesiAktif.push(l.split(',')[1]?.replace(/"/g, '').trim() || 'Sesi II');
+        }
+      } else if (l.includes('PARTAI I SESI')) {
+        if (isProses) {
+          result['PARTAI 1'].status = 'Proses';
+          result['PARTAI 1'].sesiAktif.push(l.split(',')[1]?.replace(/"/g, '').trim() || 'Sesi I');
         }
       }
     });
@@ -1556,7 +1575,7 @@ async function fetchSourceHasilDryerStatusSafe(
 }
 
 /**
- * Fetch dan Parse status harian dari Tab SOURCE HASIL DRYER (Cell I14:I25)
+ * Fetch dan Parse status harian dari Tab SOURCE HASIL DRYER (Cell I14:I28)
  */
 export async function fetchSourceHasilDryerStatus(
   spreadsheetId: string = getDhpSpreadsheetId()
@@ -1566,7 +1585,7 @@ export async function fetchSourceHasilDryerStatus(
 }
 
 /**
- * Fetch seluruh Tab Partai (Partai 1 s/d 4) dengan In-Flight Deduplication, Staggered Waves, & Stale-While-Revalidate
+ * Fetch seluruh Tab Partai (Partai 1 s/d 5) dengan In-Flight Deduplication, Staggered Waves, & Stale-While-Revalidate
  */
 export async function fetchAllDhpPartai(spreadsheetId: string = getDhpSpreadsheetId()): Promise<DhpPartaiData[]> {
   const existingInFlight = inFlightFetchAllMap.get(spreadsheetId);
@@ -1645,7 +1664,7 @@ export async function fetchAllDhpPartai(spreadsheetId: string = getDhpSpreadshee
       }
     };
 
-    // Gelombang 1: SOURCE HASIL DRYER + PARTAI 1 + PARTAI 2 (~7 request total)
+    // Gelombang 1: SOURCE HASIL DRYER + PARTAI 1 + PARTAI 2 (~9 request total)
     const [sourceRes, p1, p2] = await Promise.all([
       fetchSourceHasilDryerStatusSafe(spreadsheetId),
       fetchTabSafe(DHP_TABS[0]),
@@ -1655,14 +1674,20 @@ export async function fetchAllDhpPartai(spreadsheetId: string = getDhpSpreadshee
     // Jeda ringan 150ms agar Google Sheets & browser HP tidak mengalami burst rate-limit
     await new Promise((resolve) => setTimeout(resolve, 150));
 
-    // Gelombang 2: PARTAI 3 + PARTAI 4 (~6 request total)
+    // Gelombang 2: PARTAI 3 + PARTAI 4 (~8 request total)
     const [p3, p4] = await Promise.all([
       fetchTabSafe(DHP_TABS[2]),
       fetchTabSafe(DHP_TABS[3])
     ]);
 
+    // Jeda ringan 150ms sebelum Gelombang 3
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    // Gelombang 3: PARTAI 5 (~4 request total)
+    const p5 = await fetchTabSafe(DHP_TABS[4]);
+
     const sourceStatusMap = sourceRes.data;
-    const partaiDataList = [p1, p2, p3, p4];
+    const partaiDataList = [p1, p2, p3, p4, p5];
 
     // Evaluasi Logika Hybrid 3-State dengan proteksi anti-reset saat transient failure
     const hybridResults = partaiDataList.map((p) => {
@@ -2470,17 +2495,18 @@ function isSessionCheckedSelesaiGas_(sheet, rowNum) {
 }
 
 function getSourceDryerActiveMapGas_(ssDhp) {
-  var map = { "PARTAI 1": "OFF", "PARTAI 2": "OFF", "PARTAI 3": "OFF", "PARTAI 4": "OFF" };
+  var map = { "PARTAI 1": "OFF", "PARTAI 2": "OFF", "PARTAI 3": "OFF", "PARTAI 4": "OFF", "PARTAI 5": "OFF" };
   try {
     var srcSheet = ssDhp.getSheetByName("SOURCE HASIL DRYER");
     if (!srcSheet) return map;
-    var rows = srcSheet.getRange(1, 1, Math.min(srcSheet.getLastRow(), 40), 10).getDisplayValues();
+    var rows = srcSheet.getRange(1, 1, Math.min(srcSheet.getLastRow(), 45), 10).getDisplayValues();
     for (var i = 0; i < rows.length; i++) {
       var rowJoined = rows[i].join(" ");
       var statusCol = String(rows[i][8] || "").trim().toLowerCase();
       var isProses = statusCol === "proses" || /\bproses\b/i.test(String(rows[i][8] || ""));
       if (!isProses) continue;
       if (/PARTAI\s*(IV|4)\b/i.test(rowJoined)) map["PARTAI 4"] = "Proses";
+      else if (/PARTAI\s*(V|5)\b/i.test(rowJoined)) map["PARTAI 5"] = "Proses";
       else if (/PARTAI\s*(III|3)\b/i.test(rowJoined)) map["PARTAI 3"] = "Proses";
       else if (/PARTAI\s*(II|2)\b/i.test(rowJoined)) map["PARTAI 2"] = "Proses";
       else if (/PARTAI\s*(I|1)\b/i.test(rowJoined)) map["PARTAI 1"] = "Proses";
@@ -2493,7 +2519,7 @@ function autoSyncAllPartaiToServer() {
   var logs = [];
   try {
     var ssDhp = SpreadsheetApp.openById(DHP_SOURCE_SPREADSHEET_ID);
-    var partaiTabs = ["PARTAI 1", "PARTAI 2", "PARTAI 3", "PARTAI 4"];
+    var partaiTabs = ["PARTAI 1", "PARTAI 2", "PARTAI 3", "PARTAI 4", "PARTAI 5"];
     
     for (var p = 0; p < partaiTabs.length; p++) {
       var tabName = partaiTabs[p];
@@ -2550,6 +2576,8 @@ function autoSyncAllPartaiToServer() {
                   res.debuKg = Math.round(rawD * 10) / 10;
                 } else if (cR && /\d/.test(cR)) {
                   res.debuKg = Math.round(parseIndoNumGas_(cR) * 10) / 10;
+                } else if (/\d/.test(cQ)) {
+                  res.debuKg = Math.round(parseIndoNumGas_(cQ) * 10) / 10;
                 }
               }
             }
